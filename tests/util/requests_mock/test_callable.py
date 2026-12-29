@@ -1,17 +1,14 @@
 """
 Stack-In-A-Box: Callable
 """
-import json
+import io
 import logging
-import tempfile
-import unittest
 
 import ddt
 import mock
 import requests
 import requests.models
 import requests.adapters  # import HTTPAdapter
-import six
 from urllib3.response import HTTPResponse
 
 import stackinabox.util.requests_mock
@@ -142,7 +139,6 @@ class TestRequestsMockCallable(base.UtilTestCase):
         expected_headers = {
             'world': 'hello'
         }
-        file_data = tempfile.NamedTemporaryFile()
         expected_body = 'konbanwa'.encode('utf-8')
 
         mock_call_into.return_value = (
@@ -157,15 +153,11 @@ class TestRequestsMockCallable(base.UtilTestCase):
         self.assertEqual(response.headers, expected_headers)
         self.assertEqual(response.content, expected_body)
 
+    @ddt.data(False, True)
     @mock.patch(
         'stackinabox.stack.StackInABox.call_into'
     )
-    @unittest.expectedFailure
-    def test_handler_other_body(self, mock_call_into):
-        # For some reason the returned response isn't providing
-        # the expected body. For now, marking as an expected
-        # failure but this needs to be fixed.
-
+    def test_handler_file_body(self, wrap_response, mock_call_into):
         fr = FakeRequest('https://foo/')
         fr.headers['hello'] = 'world'
         fr.method = 'GET'
@@ -174,35 +166,17 @@ class TestRequestsMockCallable(base.UtilTestCase):
         expected_headers = {
             'world': 'hello'
         }
-        file_data = tempfile.NamedTemporaryFile()
-        expected_body_data = 'konbanwa'.encode('utf-8')
-
-        class FileObj(object):
-
-            def __init__(self, data):
-                self.file_data = data
-                self.reason = 200
-                self._is_closed = False
-
-            def read(self, *args, **kwargs):
-                logger.debug('returning data: {0}'.format(self.file_data))
-                self._is_closed = True
-                return self.file_data
-
-            def close(self):
-                pass
-
-            def isclosed(self):
-                return self._is_closed
-
-        # requests_mock invokes a response builder which ultimately ties back
-        # through requests to urllib3; to pass the fileobj properly it has
-        # to be done through the urllib3.response.HTTPResponse object
-        expected_body = HTTPResponse(
-            body=FileObj(expected_body_data),
-            headers=expected_headers,
-            status=expected_status
-        )
+        expected_body_data = b'konbanwa\x00\xff'
+        stream = io.BytesIO(expected_body_data)
+        expected_body = stream
+        if wrap_response:
+            # Preloading would consume the stream before the handler sees it.
+            expected_body = HTTPResponse(
+                body=stream,
+                headers=expected_headers,
+                status=expected_status,
+                preload_content=False
+            )
 
         mock_call_into.return_value = (
             expected_status,
@@ -214,11 +188,6 @@ class TestRequestsMockCallable(base.UtilTestCase):
         response = rc.handle(fr, fr.url)
         self.assertEqual(response.status_code, expected_status)
         self.assertEqual(response.headers, expected_headers)
-        received_data = '' if six.PY2 else u''
-        for r in response.iter_content():
-            received_data += r
-
-        self.assertEqual(
-            received_data,
-            expected_body_data.decode('utf-8')
-        )
+        self.assertEqual(stream.tell(), 0)
+        received_data = b''.join(response.iter_content(chunk_size=3))
+        self.assertEqual(received_data, expected_body_data)
