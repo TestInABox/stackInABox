@@ -27,6 +27,7 @@ class StackInABoxServiceRouter(object):
         self.obj = obj
         self.parent_obj = parent_obj
         self.methods = {}
+        self._forward_regex_groups = set()
 
         # Ensure we do not have any circular references
         if None not in (self.obj, self.parent_obj):
@@ -85,11 +86,12 @@ class StackInABoxServiceRouter(object):
         if self.obj:
             self.obj.base_url = '{0}/{1}'.format(self.uri, self.service_name)
 
-    def register_method(self, method, fn):
+    def register_method(self, method, fn, forward_regex_groups=False):
         """Register an HTTP method and handler function.
 
         :param method: string, HTTP verb
         :param fn: python function handling the request
+        :param forward_regex_groups: pass captured groups to this method
         :raises: RouteAlreadyRegisteredError if the route is already registered
         :returns: n/a
         """
@@ -110,6 +112,8 @@ class StackInABoxServiceRouter(object):
                 )
             )
             self.methods[method] = fn
+            if forward_regex_groups:
+                self._forward_regex_groups.add(method)
 
         else:
             raise exceptions.RouteAlreadyRegisteredError(
@@ -123,13 +127,14 @@ class StackInABoxServiceRouter(object):
                 )
             )
 
-    def __call__(self, method, request, uri, headers):
+    def __call__(self, method, request, uri, headers, match=None):
         """Python callable interface.
 
         :param method: HTTP verb
         :param request: Request object
         :param uri: URI of the request
         :param headers: response headers for the request
+        :param match: optional match from the service's route lookup
 
         :returns: tuple - (int, dict, string) containing:
                           int - the http response status code
@@ -149,11 +154,15 @@ class StackInABoxServiceRouter(object):
                 )
             )
 
+            groups = ()
+            if match is not None and method in self._forward_regex_groups:
+                groups = match.groups()
             return self.methods[method](
                 self.parent_obj,
                 request,
                 uri,
-                headers
+                headers,
+                *groups
             )
 
         # If no method, is there a sub-service that handles it?

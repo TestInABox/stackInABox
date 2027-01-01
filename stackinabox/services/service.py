@@ -167,11 +167,11 @@ class StackInABoxService(object):
                           string - http string response
         """
         uri_path = route_uri
-        if '?' in uri:
+        if '?' in route_uri:
             logger.debug('StackInABoxService ({0}:{1}): Found query string '
                          'removing for match operation.'
                          .format(self.__id, self.name))
-            uri_path, uri_qs = uri.split('?')
+            uri_path, uri_qs = route_uri.split('?', 1)
             logger.debug('StackInABoxService ({0}:{1}): uri =  "{2}", '
                          'query = "{3}"'
                          .format(self.__id, self.name, uri_path, uri_qs))
@@ -186,14 +186,16 @@ class StackInABoxService(object):
                                  self.name,
                                  v['regex'].pattern,
                                  uri_path))
-            if v['regex'].match(uri_path):
+            match = v['regex'].match(uri_path)
+            if match:
                 logger.debug('StackInABoxService ({0}:{1}): Checking if '
                              'route {2} handles method {2}...'
                              .format(self.__id, self.name, v['uri'], method))
                 return v['handlers'](method,
                                      request,
                                      uri,
-                                     headers)
+                                     headers,
+                                     match)
         return (595, headers, 'Route ({0}) Not Handled'.format(uri))
 
     def request(self, method, request, uri, headers):
@@ -257,20 +259,21 @@ class StackInABoxService(object):
                 )
             }
 
-    def register(self, method, uri, call_back):
+    def register(self, method, uri, call_back, forward_regex_groups=False):
         """Register a class instance function to handle a request.
 
         :param method: string - HTTP Verb
-        :param uri: string - URI for the request
+        :param uri: URI string or compiled regular expression
         :param call_back: class instance function that handles the request
+        :param forward_regex_groups: pass path captures after headers as
+                                     positional arguments in group order
 
         :returns: n/a
         """
-        found = False
-
         self.create_route(uri, False)
-        self.routes[uri]['handlers'].register_method(method,
-                                                     call_back)
+        self.routes[uri]['handlers'].register_method(
+            method, call_back, forward_regex_groups
+        )
 
     def register_subservice(self, uri, service):
         """Register a class instance to handle a URI.
