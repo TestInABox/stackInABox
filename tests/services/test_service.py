@@ -1,6 +1,7 @@
 import re
 
 import ddt
+import mock
 
 from stackinabox.services import (
     exceptions,
@@ -281,6 +282,53 @@ class TestStackInABoxService(base.TestCase):
             instance.routes[uri]['handlers'],
             router.StackInABoxServiceRouter
         )
+
+    @ddt.data(
+        ('/books/42/en?next=/other?x=1', '42', 'en'),
+        ('/books/7', '7', None)
+    )
+    @ddt.unpack
+    def test_forward_regex_groups(self, uri, book, language):
+        instance = service.StackInABoxService('library')
+        route = re.compile(r'^/books/(\d+)(?:/(?P<lang>[a-z]+))?$')
+        callback = mock.Mock(return_value=(200, {}, 'book'))
+        instance.register('GET', route, callback, forward_regex_groups=True)
+
+        request = object()
+        headers = {'Accept': 'text/plain'}
+        result = instance.request('GET', request, uri, headers)
+
+        self.assertEqual(result, callback.return_value)
+        callback.assert_called_once_with(
+            instance, request, uri, headers, book, language
+        )
+
+    def test_forward_regex_groups_is_per_method(self):
+        instance = service.StackInABoxService('library')
+        route = re.compile(r'^/books/(\d+)$')
+        get = mock.Mock()
+        post = mock.Mock()
+        instance.register('GET', route, get, forward_regex_groups=True)
+        instance.register('POST', route, post)
+
+        instance.request('GET', None, '/books/12', {})
+        instance.request('POST', None, '/books/34', {})
+        get.assert_called_once_with(instance, None, '/books/12', {}, '12')
+        post.assert_called_once_with(instance, None, '/books/34', {})
+
+    def test_forward_groups_from_original_route_match(self):
+        instance = service.StackInABoxService('library')
+        route = re.compile(r'^/books/(\d+)$')
+        callback = mock.Mock()
+        instance.register('GET', route, callback, forward_regex_groups=True)
+        pattern = mock.Mock(wraps=route)
+        instance.routes[route]['regex'] = pattern
+
+        uri = '/library/books/21?format=json'
+        instance.try_handle_route('/books/21', 'GET', None, uri, {})
+
+        pattern.match.assert_called_once_with('/books/21')
+        callback.assert_called_once_with(instance, None, uri, {}, '21')
 
     def test_sub_register(self):
         uri = '/numeric'

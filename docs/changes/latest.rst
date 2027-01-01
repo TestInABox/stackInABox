@@ -5,6 +5,8 @@ ChangeLog for Stack-In-A-Box (latest)
 
 New
 ---
+- Add ``forward_regex_groups`` to let individual service methods
+  receive capture groups from the route match.
 
 Breaking Changes
 ----------------
